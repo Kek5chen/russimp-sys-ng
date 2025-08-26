@@ -49,11 +49,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // On Windows, the dynamic libraries are located in the bin directory.
     if static_lib() == "dylib" && cfg!(target_env = "msvc") {
-        archive.append_dir_all(format!("bin"), from_dir.join("bin"))?;
+        archive.append_dir_all("bin".to_string(), from_dir.join("bin"))?;
     }
 
     archive.append_dir_all("include", from_dir.join("include"))?;
-    archive.append_dir_all(format!("lib"), from_dir.join("lib"))?;
+    archive.append_dir_all("lib".to_string(), from_dir.join("lib"))?;
     archive.append_file(format!("{}", LICENSE_FILEPATH), &mut licence)?;
 
     archive.finish()?;
