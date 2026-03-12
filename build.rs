@@ -51,6 +51,7 @@ fn build_from_source() {
     let dst = cmake::Config::new("assimp")
         .profile("Release")
         .static_crt(true)
+        .define("USE_STATIC_CRT", "ON")
         .define("BUILD_SHARED_LIBS", if link_static() { "OFF" } else { "ON" })
         .define("ASSIMP_BUILD_ASSIMP_TOOLS", "OFF")
         .define("ASSIMP_BUILD_TESTS", "OFF")
