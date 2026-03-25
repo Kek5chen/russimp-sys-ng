@@ -1,5 +1,6 @@
 use flate2::read::GzDecoder;
 use std::{env, fs, path::{Path, PathBuf}};
+use bindgen::Builder;
 use tar::Archive;
 
 struct Library(&'static str, &'static str);
@@ -21,7 +22,7 @@ fn build_assimp() -> bool {
 }
 
 fn lib_names() -> Vec<Library> {
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let os = os();
 
     let mut v = vec![Library("assimp", lib_kind())];
 
@@ -41,14 +42,40 @@ fn lib_names() -> Vec<Library> {
     v
 }
 
+fn android_sysroot() -> String {
+    env::var("ANDROID_SYSROOT").expect(r#"
+
+Please specify the ANDROID_SYSROOT environmental variable when compiling for Android and set it to the NDK toolchain sysroot you wish to use.
+It should be something like: $NDK/toolchains/llvm/prebuilt/$HOST/sysroot
+
+"#)
+}
+
+fn os() -> String {
+    env::var("CARGO_CFG_TARGET_OS").unwrap()
+}
+
 fn add_search_paths(dst: &Path) {
     println!("cargo:rustc-link-search=native={}", dst.join("lib").display());
     println!("cargo:rustc-link-search=native={}", dst.join("lib64").display());
     println!("cargo:rustc-link-search=native={}", dst.join("bin").display());
 }
 
+fn add_arch_cmake_flags(config: &mut cmake::Config) {
+    if os() == "android" {
+        let ndk = env::var("ANDROID_NDK")
+            .expect("Set ANDROID_NDK to your NDK root");
+        let toolchain = format!("{ndk}/build/cmake/android.toolchain.cmake");
+        config.define("CMAKE_TOOLCHAIN_FILE", toolchain);
+        config.define("ANDROID_NDK", ndk);
+        config.define("ANDROID_PLATFORM", "24");
+    }
+}
+
 fn build_from_source() {
-    let dst = cmake::Config::new("assimp")
+    let mut config = cmake::Config::new("assimp");
+    add_arch_cmake_flags(&mut config);
+    config
         .profile("Release")
         .static_crt(true)
         .define("USE_STATIC_CRT", "ON")
@@ -57,9 +84,9 @@ fn build_from_source() {
         .define("ASSIMP_BUILD_TESTS", "OFF")
         .define("ASSIMP_BUILD_ZLIB", if build_zlib() { "ON" } else { "OFF" })
         .define("ASSIMP_WARNINGS_AS_ERRORS", "OFF")
-        .define("LIBRARY_SUFFIX", "")
-        .build();
+        .define("LIBRARY_SUFFIX", "");
 
+    let dst = config.build();
     add_search_paths(&dst);
 }
 
@@ -92,8 +119,8 @@ fn ensure_config_header() -> bool {
 }
 
 fn generate_bindings(include_dir: &Path) {
-    bindgen::builder()
-        .header("wrapper.h")
+    let mut builder = bindgen::builder();
+    builder = builder.header("wrapper.h")
         .clang_arg(format!("-I{}", include_dir.display()))
         .clang_arg("-Iassimp/include")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
@@ -104,17 +131,31 @@ fn generate_bindings(include_dir: &Path) {
         .derive_partialeq(true)
         .derive_eq(true)
         .derive_hash(true)
-        .derive_debug(true)
-        .generate()
+        .derive_debug(true);
+
+    builder = add_arch_bindgen_flags(builder);
+
+    builder.generate()
         .unwrap()
         .write_to_file(PathBuf::from(env::var("OUT_DIR").unwrap()).join("bindings.rs"))
         .unwrap();
 }
 
+fn add_arch_bindgen_flags(mut builder: Builder) -> Builder {
+    if os() == "android" {
+        let triplet = env::var("TARGET").unwrap();
+        let sysroot = android_sysroot();
+
+        builder = builder.clang_arg(format!("--sysroot={sysroot}"))
+            .clang_arg(format!("--target={triplet}"))
+    }
+
+    builder
+}
+
 fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
-    if os == "macos" {
+    if os() == "macos" {
         if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64" {
             println!("cargo:rustc-link-search=native=/opt/homebrew/lib/");
         } else {
